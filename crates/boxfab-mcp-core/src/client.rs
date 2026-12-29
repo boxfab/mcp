@@ -1832,15 +1832,15 @@ mod tests {
     #[test]
     fn rack_hint_cache_enforces_capacity_and_tenant_isolation() {
         let cache = RackHintCache::with_capacity(2);
-        cache.record("sb-1", "us-west-1", Some("ten-a"));
+        cache.record("sb-1", "us-west1", Some("ten-a"));
         cache.record("sb-2", "eu-central-1", Some("ten-b"));
         assert_eq!(cache.len(), 2);
 
         assert_eq!(
             cache.lookup("sb-1", Some("ten-a")).as_deref(),
-            Some("us-west-1")
+            Some("us-west1")
         );
-        assert_eq!(cache.lookup("sb-1", None).as_deref(), Some("us-west-1"));
+        assert_eq!(cache.lookup("sb-1", None).as_deref(), Some("us-west1"));
         assert!(cache.lookup("sb-1", Some("ten-b")).is_none());
 
         cache.record("sb-3", "ap-east-1", Some("ten-a"));

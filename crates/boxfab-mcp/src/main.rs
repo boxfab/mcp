@@ -145,9 +145,9 @@ mod tests {
         let with_flags = Cli::try_parse_from([
             "boxfab-mcp",
             "--rack-url",
-            "https://us-west-1.boxfab.dev",
+            "https://us-west1.boxfab.dev",
             "--rack-id",
-            "us-west-1",
+            "us-west1",
             "--timeout-seconds",
             "90",
             "stdio",
@@ -155,9 +155,9 @@ mod tests {
         .expect("flags + stdio");
         assert_eq!(
             with_flags.rack_url.as_deref(),
-            Some("https://us-west-1.boxfab.dev")
+            Some("https://us-west1.boxfab.dev")
         );
-        assert_eq!(with_flags.rack_id.as_deref(), Some("us-west-1"));
+        assert_eq!(with_flags.rack_id.as_deref(), Some("us-west1"));
         assert_eq!(with_flags.timeout_seconds, 90);
         assert_eq!(with_flags.command, Some(Command::Stdio));
 

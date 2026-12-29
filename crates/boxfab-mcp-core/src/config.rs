@@ -247,11 +247,11 @@ mod tests {
         assert!(!format!("{secret:?}").contains("fab_live"));
         assert!(!format!("{secret:?}").contains("999999"));
 
-        let config = CoreConfig::new("https://us-west-1.boxfab.dev/", "https://api.boxfab.io/")
+        let config = CoreConfig::new("https://us-west1.boxfab.dev/", "https://api.boxfab.io/")
             .with_default_api_key(Some(raw_key.to_owned()))
             .with_default_control_token(Some(raw_jwt.to_owned()))
             .with_default_tenant_id(Some("ten_123".to_owned()))
-            .with_rack_id(Some("us-west-1".to_owned()));
+            .with_rack_id(Some("us-west1".to_owned()));
 
         let cfg_debug = format!("{config:?}");
         assert!(!cfg_debug.contains("fab_live"));
@@ -260,10 +260,10 @@ mod tests {
         assert!(cfg_debug.contains("<redacted>"));
         assert_eq!(
             config.rack_url.as_deref(),
-            Some("https://us-west-1.boxfab.dev")
+            Some("https://us-west1.boxfab.dev")
         );
         assert_eq!(config.control_url, "https://api.boxfab.io");
-        assert_eq!(config.default_rack_id.as_deref(), Some("us-west-1"));
+        assert_eq!(config.default_rack_id.as_deref(), Some("us-west1"));
 
         let auth = config.default_request_auth();
         let auth_debug = format!("{auth:?}");
@@ -271,7 +271,7 @@ mod tests {
         assert!(!auth_debug.contains("very_sensitive_jwt"));
         assert!(auth_debug.contains("<redacted>"));
         assert!(auth.has_any_credential());
-        assert_eq!(auth.rack_id.as_deref(), Some("us-west-1"));
+        assert_eq!(auth.rack_id.as_deref(), Some("us-west1"));
         assert!(auth.placement.is_none());
     }
 
