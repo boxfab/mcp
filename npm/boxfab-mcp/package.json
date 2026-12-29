@@ -7,7 +7,7 @@
   "homepage": "https://boxfab.io",
   "repository": {
     "type": "git",
-    "url": "https://github.com/boxfab/mcp.git",
+    "url": "git+https://github.com/boxfab/mcp.git",
     "directory": "npm/boxfab-mcp"
   },
   "bugs": {
@@ -35,5 +35,9 @@
   },
   "scripts": {
     "test": "node --test test/launcher.test.mjs"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }
