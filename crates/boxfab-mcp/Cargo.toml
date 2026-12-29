@@ -1,0 +1,28 @@
+[package]
+name = "boxfab-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Official BoxFab MCP server (stdio) for AI-agent microVM sandboxes"
+readme = "../../README.md"
+keywords = ["mcp", "boxfab", "sandbox", "microvm", "ai-agents"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "boxfab-mcp"
+path = "src/main.rs"
+
+[dependencies]
+boxfab-mcp-core = { path = "../boxfab-mcp-core" }
+clap = { version = "4", features = ["derive", "env"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[lints]
+workspace = true

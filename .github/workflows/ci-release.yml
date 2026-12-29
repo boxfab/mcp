@@ -1,0 +1,198 @@
+name: CI & Multi-Platform Release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boxfab-mcp-public-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  check:
+    name: Format, Clippy & Tests
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          prefix-key: v1-lt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run cargo clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Setup Node.js for @boxfab/mcp launcher checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify @boxfab/mcp npm package & launcher tests
+        working-directory: npm/boxfab-mcp
+        run: |
+          set -euo pipefail
+          node --check bin/boxfab-mcp.mjs
+          node --check lib/launcher.mjs
+          npm test
+
+  build-release:
+    name: Build Release (${{ matrix.target_label }})
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+      || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            target_label: linux-x64
+            archive: tar.gz
+            bin_name: boxfab-mcp
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            target_label: linux-arm64
+            archive: tar.gz
+            bin_name: boxfab-mcp
+          - os: macos-15
+            target: aarch64-apple-darwin
+            target_label: darwin-arm64
+            archive: tar.gz
+            bin_name: boxfab-mcp
+          - os: macos-15
+            target: x86_64-apple-darwin
+            target_label: darwin-x64
+            archive: tar.gz
+            bin_name: boxfab-mcp
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            target_label: win32-x64
+            archive: zip
+            bin_name: boxfab-mcp.exe
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          prefix-key: v1-rel-${{ matrix.target_label }}
+
+      - name: Build release binary
+        run: cargo build --release --locked -p boxfab-mcp --target ${{ matrix.target }}
+
+      - name: Package tar.gz archive
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          TARGET_LABEL: ${{ matrix.target_label }}
+          BIN_NAME: ${{ matrix.bin_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "target/${TARGET}/release/${BIN_NAME}" "dist/${BIN_NAME}"
+          chmod 0755 "dist/${BIN_NAME}"
+          tar -C dist -czf "dist/boxfab-mcp-${TARGET_LABEL}.tar.gz" "${BIN_NAME}"
+          rm -f "dist/${BIN_NAME}"
+
+      - name: Package zip archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          TARGET_LABEL: ${{ matrix.target_label }}
+          BIN_NAME: ${{ matrix.bin_name }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target/$env:TARGET/release/$env:BIN_NAME" "dist/$env:BIN_NAME"
+          Compress-Archive -Path "dist/$env:BIN_NAME" -DestinationPath "dist/boxfab-mcp-$env:TARGET_LABEL.zip" -Force
+          Remove-Item "dist/$env:BIN_NAME" -Force
+
+      - name: Upload platform artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: boxfab-mcp-${{ matrix.target_label }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [check, build-release]
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+      || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download built archives
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: boxfab-mcp-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate SHA-256 checksums & publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum boxfab-mcp-*.tar.gz boxfab-mcp-*.zip > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            TITLE="BoxFab MCP ${TAG}"
+            NOTES="Official BoxFab MCP \`stdio\` release \`${TAG}\` (\`${SHORT_SHA}\`) with SHA-256 verified binaries for \`linux-x64\`, \`linux-arm64\`, \`darwin-arm64\`, \`darwin-x64\`, and \`win32-x64\`."
+          else
+            TAG="latest"
+            TITLE="Latest Verified Main Build"
+            NOTES="Verified multi-platform BoxFab MCP \`stdio\` builds from commit \`${SHORT_SHA}\` (\`linux-x64\`, \`linux-arm64\`, \`darwin-arm64\`, \`darwin-x64\`, \`win32-x64\`)."
+          fi
+
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt -R "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --notes "$NOTES"
+          else
+            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt \
+              -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES"
+          fi
