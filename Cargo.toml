@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/boxfab-mcp-core",
+    "crates/boxfab-mcp",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+repository = "https://github.com/boxfab/mcp"
+homepage = "https://boxfab.io"
+authors = ["BoxFab Contributors"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"
+
+[profile.release]
+strip = "debuginfo"
