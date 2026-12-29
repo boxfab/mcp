@@ -1,6 +1,6 @@
 {
   "name": "@boxfab/mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Official BoxFab MCP server (stdio) launcher — zero-install npx wrapper for SHA-256 verified native binaries",
   "license": "MIT",
   "type": "module",
