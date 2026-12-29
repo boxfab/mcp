@@ -516,17 +516,16 @@ mod tests {
     #[test]
     fn cache_key_debug_never_leaks_tokens_and_separates_placement() {
         let fab = RedactedSecret::new("fab_live_secret_api_key_999").expect("fab");
-        let shared = RackCacheKey::new(&fab, Some("ten-1"), Some("us-west-1"), Some("shared"));
-        let dedicated =
-            RackCacheKey::new(&fab, Some("ten-1"), Some("us-west-1"), Some("dedicated"));
-        let none = RackCacheKey::new(&fab, Some("ten-1"), Some("us-west-1"), None);
+        let shared = RackCacheKey::new(&fab, Some("ten-1"), Some("us-west1"), Some("shared"));
+        let dedicated = RackCacheKey::new(&fab, Some("ten-1"), Some("us-west1"), Some("dedicated"));
+        let none = RackCacheKey::new(&fab, Some("ten-1"), Some("us-west1"), None);
 
         assert_ne!(shared, dedicated);
         assert_ne!(shared, none);
         assert_ne!(dedicated, none);
         assert_eq!(
             dedicated,
-            RackCacheKey::new(&fab, Some("ten-1"), Some("us-west-1"), Some(" DEDICATED "))
+            RackCacheKey::new(&fab, Some("ten-1"), Some("us-west1"), Some(" DEDICATED "))
         );
 
         let dbg = format!("{shared:?}");
@@ -538,13 +537,13 @@ mod tests {
     fn select_rack_from_discovery_respects_requested_default_connected_and_errors() {
         let resp = RackDiscoveryResponseWire {
             tenant_id: "ten-1".to_owned(),
-            default_rack_id: Some("us-west-1".to_owned()),
-            default_rack_url: Some("https://us-west-1.boxfab.dev/".to_owned()),
+            default_rack_id: Some("us-west1".to_owned()),
+            default_rack_url: Some("https://us-west1.boxfab.dev/".to_owned()),
             racks: vec![
                 RackDiscoveryEntryWire {
-                    rack_id: "us-west-1".to_owned(),
-                    endpoint_domain: "us-west-1.boxfab.dev".to_owned(),
-                    rack_url: "https://us-west-1.boxfab.dev/".to_owned(),
+                    rack_id: "us-west1".to_owned(),
+                    endpoint_domain: "us-west1.boxfab.dev".to_owned(),
+                    rack_url: "https://us-west1.boxfab.dev/".to_owned(),
                     connected: true,
                 },
                 RackDiscoveryEntryWire {
@@ -557,8 +556,8 @@ mod tests {
         };
 
         let (id, url) = select_rack_from_discovery(&resp, None).expect("default");
-        assert_eq!(id.as_deref(), Some("us-west-1"));
-        assert_eq!(url, "https://us-west-1.boxfab.dev");
+        assert_eq!(id.as_deref(), Some("us-west1"));
+        assert_eq!(url, "https://us-west1.boxfab.dev");
 
         let (id2, url2) =
             select_rack_from_discovery(&resp, Some("eu-central-1")).expect("requested");

@@ -163,9 +163,9 @@ export BOXFAB_API_KEY="fab_live_..."
 # Optional: override API endpoint (default: https://api.boxfab.io)
 # export BOXFAB_CONTROL_URL="https://api.boxfab.io"
 # Optional: direct rack override (bypasses automatic rack discovery)
-# export BOXFAB_RACK_URL="https://us-west-1.boxfab.dev"
+# export BOXFAB_RACK_URL="https://us-west1.boxfab.dev"
 # Optional: preferred rack ID when leasing multiple racks
-# export BOXFAB_RACK_ID="us-west-1"
+# export BOXFAB_RACK_ID="us-west1"
 
 boxfab-mcp
 ```

@@ -239,12 +239,12 @@ async fn dynamic_rack_discovery_caches_and_enforces_strict_plane_separation() {
                 200,
                 json!({
                     "tenant_id": "ten-001",
-                    "default_rack_id": "us-west-1",
+                    "default_rack_id": "us-west1",
                     "default_rack_url": us_for_ctrl,
                     "racks": [
                         {
-                            "rack_id": "us-west-1",
-                            "endpoint_domain": "us-west-1.boxfab.dev",
+                            "rack_id": "us-west1",
+                            "endpoint_domain": "us-west1.boxfab.dev",
                             "rack_url": us_for_ctrl,
                             "connected": true
                         },
@@ -287,7 +287,7 @@ async fn dynamic_rack_discovery_caches_and_enforces_strict_plane_separation() {
         .with_default_api_key(Some("fab_live_core_test".to_owned()));
     let server = McpServer::new(config).expect("server");
 
-    // 1. Create on default rack (us-west-1) -> triggers GET /v1/racks once.
+    // 1. Create on default rack (us-west1) -> triggers GET /v1/racks once.
     let (err1, created_us) =
         call_tool(&server, "sandbox_create", json!({ "template": "base" })).await;
     assert!(!err1, "create us failed: {created_us}");
