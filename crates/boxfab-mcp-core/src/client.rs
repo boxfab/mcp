@@ -231,15 +231,15 @@ impl BoxFabClients {
 // Data-Plane Wire Types
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComputeSpecWire {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vcpu_milli: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_vcpus: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mem_mib: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mem_mib: Option<u32>,
 }
 
@@ -253,12 +253,41 @@ impl ComputeSpecWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EgressConfigWire {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow_domains: Vec<String>,
+}
+
+/// Sandbox resource returned by rack Native API endpoints
+/// (`sandbox_create`, `sandbox_list`, `sandbox_scale`, `sandbox_fork`, `sandbox_resume`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxWire {
+    pub sandbox_id: String,
+    #[serde(default)]
+    pub template: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_compute: Option<ComputeSpecWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual_plugged_mem_mib: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at_unix: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_unix: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress: Option<EgressConfigWire>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,12 +315,14 @@ pub struct CreateSandboxWireRequest {
     pub placement: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecWireRequest {
     pub command: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     pub timeout_seconds: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -337,7 +368,7 @@ pub struct ExposePortWireRequest {
     pub port: u16,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclarativeSpecWire {
     pub base_image: String,
     #[serde(default)]
@@ -350,7 +381,7 @@ pub struct DeclarativeSpecWire {
     pub run_commands: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "source_type", rename_all = "snake_case")]
 pub enum TemplateSourceWire {
     OciImage { oci_image_ref: String },
@@ -368,13 +399,56 @@ impl TemplateSourceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildTemplateWireRequest {
     pub name: String,
     #[serde(flatten)]
     pub source: TemplateSourceWire,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_vcpu: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_mem_mib: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_vcpu: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_mem_mib: Option<u32>,
+}
+
+/// Template metadata returned by rack Native API template endpoints.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateWire {
+    pub template_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+    #[serde(default)]
+    pub has_warm_snapshot: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at_unix: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_size_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prewarm_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_vcpu: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_mem_mib: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_vcpu: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_mem_mib: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -402,6 +476,16 @@ struct TemplateBuildWire {
     error: Option<String>,
     #[serde(default)]
     logs: Vec<BuildLogLineWire>,
+    #[serde(default)]
+    default_vcpu: Option<u32>,
+    #[serde(default)]
+    default_mem_mib: Option<u32>,
+    #[serde(default)]
+    max_vcpu: Option<u32>,
+    #[serde(default)]
+    max_mem_mib: Option<u32>,
+    #[serde(default)]
+    template: Option<TemplateWire>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -413,6 +497,16 @@ struct BuildStatusEventWire {
     duration_ms: u64,
     #[serde(default)]
     error: Option<String>,
+    #[serde(default)]
+    default_vcpu: Option<u32>,
+    #[serde(default)]
+    default_mem_mib: Option<u32>,
+    #[serde(default)]
+    max_vcpu: Option<u32>,
+    #[serde(default)]
+    max_mem_mib: Option<u32>,
+    #[serde(default)]
+    template: Option<TemplateWire>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,6 +1114,21 @@ impl RackClient {
                         if status_ev.error.is_some() {
                             build.error = status_ev.error;
                         }
+                        if status_ev.default_vcpu.is_some() {
+                            build.default_vcpu = status_ev.default_vcpu;
+                        }
+                        if status_ev.default_mem_mib.is_some() {
+                            build.default_mem_mib = status_ev.default_mem_mib;
+                        }
+                        if status_ev.max_vcpu.is_some() {
+                            build.max_vcpu = status_ev.max_vcpu;
+                        }
+                        if status_ev.max_mem_mib.is_some() {
+                            build.max_mem_mib = status_ev.max_mem_mib;
+                        }
+                        if status_ev.template.is_some() {
+                            build.template = status_ev.template;
+                        }
                     }
                 }
                 Err(err) if err.is_unauthorized() => return Err(err),
@@ -1049,7 +1158,17 @@ impl RackClient {
                         plane: "data",
                         message: format!("failed to decode template build status JSON: {err}"),
                     })?;
+                let prev_default_vcpu = build.default_vcpu;
+                let prev_default_mem_mib = build.default_mem_mib;
+                let prev_max_vcpu = build.max_vcpu;
+                let prev_max_mem_mib = build.max_mem_mib;
+                let prev_template = build.template.take();
                 build = polled;
+                build.default_vcpu = build.default_vcpu.or(prev_default_vcpu);
+                build.default_mem_mib = build.default_mem_mib.or(prev_default_mem_mib);
+                build.max_vcpu = build.max_vcpu.or(prev_max_vcpu);
+                build.max_mem_mib = build.max_mem_mib.or(prev_max_mem_mib);
+                build.template = build.template.or(prev_template);
                 if build.template_name.trim().is_empty() {
                     build.template_name = req.name.clone();
                 }
@@ -1083,9 +1202,29 @@ impl RackClient {
             });
         }
 
+        let effective_template_id = build.template_id.clone().or_else(|| {
+            build
+                .template
+                .as_ref()
+                .map(|t| t.template_id.clone())
+                .filter(|id| !id.trim().is_empty())
+        });
+        let default_vcpu = build
+            .default_vcpu
+            .or_else(|| build.template.as_ref().and_then(|t| t.default_vcpu));
+        let default_mem_mib = build
+            .default_mem_mib
+            .or_else(|| build.template.as_ref().and_then(|t| t.default_mem_mib));
+        let max_vcpu = build
+            .max_vcpu
+            .or_else(|| build.template.as_ref().and_then(|t| t.max_vcpu));
+        let max_mem_mib = build
+            .max_mem_mib
+            .or_else(|| build.template.as_ref().and_then(|t| t.max_mem_mib));
+
         let mut out = json!({
             "build_id": build.build_id,
-            "template_id": build.template_id,
+            "template_id": effective_template_id,
             "name": build.template_name,
             "template_name": build.template_name,
             "status": build.status,
@@ -1096,6 +1235,18 @@ impl RackClient {
             "logs_truncated": logs_truncated,
         });
         if let Some(obj) = out.as_object_mut() {
+            if let Some(v) = default_vcpu {
+                obj.insert("default_vcpu".to_owned(), json!(v));
+            }
+            if let Some(v) = default_mem_mib {
+                obj.insert("default_mem_mib".to_owned(), json!(v));
+            }
+            if let Some(v) = max_vcpu {
+                obj.insert("max_vcpu".to_owned(), json!(v));
+            }
+            if let Some(v) = max_mem_mib {
+                obj.insert("max_mem_mib".to_owned(), json!(v));
+            }
             if logs_omitted > 0 {
                 obj.insert("logs_lines_omitted".to_owned(), json!(logs_omitted));
             }
@@ -1925,5 +2076,141 @@ mod tests {
         let bare_serialized = serde_json::to_string(&bare_list[0]).expect("serialize metadata");
         assert!(!bare_serialized.contains("ghp_NEVER-EXPOSED"));
         assert!(!bare_serialized.contains("secret_value"));
+    }
+
+    #[test]
+    fn sandbox_wire_preserves_and_omits_optional_egress() {
+        let with_egress_json = json!({
+            "sandbox_id": "sb-001",
+            "template": "agent-claude",
+            "state": "running",
+            "host_id": "worker-01",
+            "requested_compute": {
+                "vcpu_milli": 4000,
+                "max_vcpus": 16,
+                "mem_mib": 4096,
+                "max_mem_mib": 16384
+            },
+            "actual_plugged_mem_mib": 4096,
+            "placement": "shared",
+            "base_url": "https://sb-001.us-west1.boxfab.dev",
+            "egress": {
+                "preset": "ai_apis",
+                "allow_domains": ["mcp.context7.com"]
+            }
+        });
+        let parsed: SandboxWire =
+            serde_json::from_value(with_egress_json).expect("parse SandboxWire with egress");
+        assert_eq!(
+            parsed.egress,
+            Some(EgressConfigWire {
+                preset: Some("ai_apis".to_owned()),
+                allow_domains: vec!["mcp.context7.com".to_owned()],
+            })
+        );
+        let serialized = serde_json::to_value(&parsed).expect("serialize SandboxWire");
+        assert_eq!(serialized["egress"]["preset"], "ai_apis");
+        assert_eq!(
+            serialized["egress"]["allow_domains"],
+            json!(["mcp.context7.com"])
+        );
+
+        let without_egress: SandboxWire = serde_json::from_value(json!({
+            "sandbox_id": "sb-002",
+            "template": "base",
+            "state": "running"
+        }))
+        .expect("parse SandboxWire without egress");
+        assert!(without_egress.egress.is_none());
+        let serialized_min = serde_json::to_value(&without_egress).expect("serialize minimal");
+        assert!(serialized_min.get("egress").is_none());
+    }
+
+    #[test]
+    fn template_wire_parses_and_omits_optional_compute_defaults() {
+        let with_defaults: TemplateWire = serde_json::from_value(json!({
+            "template_id": "tpl-001",
+            "name": "ml-worker",
+            "has_warm_snapshot": true,
+            "default_vcpu": 4,
+            "default_mem_mib": 4096,
+            "max_vcpu": 16,
+            "max_mem_mib": 16384
+        }))
+        .expect("parse TemplateWire with compute defaults");
+        assert_eq!(with_defaults.default_vcpu, Some(4));
+        assert_eq!(with_defaults.default_mem_mib, Some(4096));
+        assert_eq!(with_defaults.max_vcpu, Some(16));
+        assert_eq!(with_defaults.max_mem_mib, Some(16384));
+        let serialized = serde_json::to_value(&with_defaults).expect("serialize TemplateWire");
+        assert_eq!(serialized["default_vcpu"], 4);
+        assert_eq!(serialized["default_mem_mib"], 4096);
+        assert_eq!(serialized["max_vcpu"], 16);
+        assert_eq!(serialized["max_mem_mib"], 16384);
+
+        let without_defaults: TemplateWire = serde_json::from_value(json!({
+            "template_id": "tpl-002",
+            "name": "plain"
+        }))
+        .expect("parse TemplateWire without compute defaults");
+        assert!(without_defaults.default_vcpu.is_none());
+        assert!(without_defaults.default_mem_mib.is_none());
+        assert!(without_defaults.max_vcpu.is_none());
+        assert!(without_defaults.max_mem_mib.is_none());
+        let serialized_min = serde_json::to_value(&without_defaults).expect("serialize minimal");
+        for key in ["default_vcpu", "default_mem_mib", "max_vcpu", "max_mem_mib"] {
+            assert!(
+                serialized_min.get(key).is_none(),
+                "unset {key} should be omitted"
+            );
+        }
+    }
+
+    #[test]
+    fn exec_and_build_template_wire_requests_omit_unset_optional_fields() {
+        let exec_without_user = ExecWireRequest {
+            command: vec!["sh".to_owned(), "-lc".to_owned(), "id".to_owned()],
+            cwd: None,
+            timeout_seconds: 60,
+            user: None,
+        };
+        let exec_json = serde_json::to_value(&exec_without_user).expect("serialize exec");
+        assert!(exec_json.get("user").is_none());
+
+        let exec_with_user = ExecWireRequest {
+            user: Some("sandbox".to_owned()),
+            ..exec_without_user
+        };
+        let exec_with_user_json = serde_json::to_value(&exec_with_user).expect("serialize exec");
+        assert_eq!(exec_with_user_json["user"], "sandbox");
+
+        let build_minimal = BuildTemplateWireRequest {
+            name: "plain".to_owned(),
+            source: TemplateSourceWire::OciImage {
+                oci_image_ref: "debian:trixie-slim".to_owned(),
+            },
+            ready_command: None,
+            default_vcpu: None,
+            default_mem_mib: None,
+            max_vcpu: None,
+            max_mem_mib: None,
+        };
+        let build_min_json = serde_json::to_value(&build_minimal).expect("serialize build");
+        for key in ["default_vcpu", "default_mem_mib", "max_vcpu", "max_mem_mib"] {
+            assert!(build_min_json.get(key).is_none());
+        }
+
+        let build_sized = BuildTemplateWireRequest {
+            default_vcpu: Some(4),
+            default_mem_mib: Some(4096),
+            max_vcpu: Some(16),
+            max_mem_mib: Some(16384),
+            ..build_minimal
+        };
+        let build_sized_json = serde_json::to_value(&build_sized).expect("serialize build");
+        assert_eq!(build_sized_json["default_vcpu"], 4);
+        assert_eq!(build_sized_json["default_mem_mib"], 4096);
+        assert_eq!(build_sized_json["max_vcpu"], 16);
+        assert_eq!(build_sized_json["max_mem_mib"], 16384);
     }
 }

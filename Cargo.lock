@@ -131,7 +131,7 @@ dependencies = [
 
 [[package]]
 name = "boxfab-mcp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "boxfab-mcp-core",
  "clap",
@@ -143,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "boxfab-mcp-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "blake3",
