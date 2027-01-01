@@ -53,7 +53,7 @@ export function readPackageVersion() {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const pkgPath = path.resolve(here, "..", "package.json");
   const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-  return String(pkg.version || "0.1.1").trim();
+  return String(pkg.version || "0.1.2").trim();
 }
 
 export function resolvePlatformTarget(platform = process.platform, arch = process.arch) {

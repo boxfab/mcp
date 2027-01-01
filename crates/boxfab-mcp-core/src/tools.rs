@@ -180,6 +180,10 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
                         "type": "string",
                         "description": "Optional working directory inside the sandbox."
                     },
+                    "user": {
+                        "type": "string",
+                        "description": "Optional Unix username or uid[:gid] resolved inside the sandbox (defaults to root when omitted)."
+                    },
                     "timeout_seconds": {
                         "type": "integer",
                         "default": 120,
@@ -592,6 +596,32 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
                         "items": { "type": "string" },
                         "description": "Global npm packages to layer declaratively on base_image."
                     },
+                    "default_vcpu": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 64,
+                        "description": "Optional default vCPU count inherited by sandboxes created from this template (1..=64)."
+                    },
+                    "default_mem_mib": {
+                        "type": "integer",
+                        "minimum": 128,
+                        "maximum": 131072,
+                        "multipleOf": 2,
+                        "description": "Optional default RAM in MiB inherited by sandboxes created from this template (128..=131072, multiple of 2)."
+                    },
+                    "max_vcpu": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 64,
+                        "description": "Optional maximum live-scaling vCPU ceiling for this template (1..=64, must be >= default_vcpu)."
+                    },
+                    "max_mem_mib": {
+                        "type": "integer",
+                        "minimum": 128,
+                        "maximum": 131072,
+                        "multipleOf": 2,
+                        "description": "Optional maximum live-scaling RAM ceiling in MiB for this template (128..=131072, multiple of 2, must be >= default_mem_mib)."
+                    },
                     "ready_command": {
                         "type": "string",
                         "description": "Optional command to pre-warm a reusable memory & disk snapshot across rack workers."
@@ -766,6 +796,8 @@ struct SandboxExecArgs {
     command: String,
     #[serde(default)]
     cwd: Option<String>,
+    #[serde(default)]
+    user: Option<String>,
     #[serde(default = "default_exec_timeout")]
     timeout_seconds: u32,
     #[serde(default)]
@@ -914,6 +946,14 @@ struct TemplateBuildArgs {
     pip_packages: Vec<String>,
     #[serde(default)]
     npm_packages: Vec<String>,
+    #[serde(default)]
+    default_vcpu: Option<u32>,
+    #[serde(default)]
+    default_mem_mib: Option<u32>,
+    #[serde(default)]
+    max_vcpu: Option<u32>,
+    #[serde(default)]
+    max_mem_mib: Option<u32>,
     #[serde(default)]
     ready_command: Option<String>,
     #[serde(default)]
@@ -1169,10 +1209,16 @@ async fn handle_sandbox_exec(
         )));
     }
 
+    let user = input
+        .user
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
     let req = ExecWireRequest {
         command: vec!["sh".to_owned(), "-lc".to_owned(), input.command],
         cwd: input.cwd.filter(|s| !s.trim().is_empty()),
         timeout_seconds: input.timeout_seconds,
+        user,
     };
 
     let (effective_auth, used_hint) =
@@ -1536,6 +1582,74 @@ async fn handle_snapshot_delete(
         .await
 }
 
+const MIN_TEMPLATE_VCPU: u32 = 1;
+const MAX_TEMPLATE_VCPU: u32 = 64;
+const MIN_TEMPLATE_MEM_MIB: u32 = 128;
+const MAX_TEMPLATE_MEM_MIB: u32 = 131_072;
+
+fn validate_template_compute_defaults(
+    default_vcpu: Option<u32>,
+    default_mem_mib: Option<u32>,
+    max_vcpu: Option<u32>,
+    max_mem_mib: Option<u32>,
+) -> Result<(), ToolError> {
+    if let Some(vcpu) = default_vcpu
+        && !(MIN_TEMPLATE_VCPU..=MAX_TEMPLATE_VCPU).contains(&vcpu)
+    {
+        return Err(ToolError::InvalidArguments(format!(
+            "default_vcpu ({vcpu}) must be in {MIN_TEMPLATE_VCPU}..={MAX_TEMPLATE_VCPU}"
+        )));
+    }
+    if let Some(vcpu) = max_vcpu
+        && !(MIN_TEMPLATE_VCPU..=MAX_TEMPLATE_VCPU).contains(&vcpu)
+    {
+        return Err(ToolError::InvalidArguments(format!(
+            "max_vcpu ({vcpu}) must be in {MIN_TEMPLATE_VCPU}..={MAX_TEMPLATE_VCPU}"
+        )));
+    }
+    if let (Some(def), Some(max)) = (default_vcpu, max_vcpu)
+        && def > max
+    {
+        return Err(ToolError::InvalidArguments(format!(
+            "default_vcpu ({def}) must be <= max_vcpu ({max})"
+        )));
+    }
+
+    if let Some(mem) = default_mem_mib {
+        if !(MIN_TEMPLATE_MEM_MIB..=MAX_TEMPLATE_MEM_MIB).contains(&mem) {
+            return Err(ToolError::InvalidArguments(format!(
+                "default_mem_mib ({mem}) must be in {MIN_TEMPLATE_MEM_MIB}..={MAX_TEMPLATE_MEM_MIB}"
+            )));
+        }
+        if !mem.is_multiple_of(2) {
+            return Err(ToolError::InvalidArguments(format!(
+                "default_mem_mib ({mem}) must be a multiple of 2 MiB"
+            )));
+        }
+    }
+    if let Some(mem) = max_mem_mib {
+        if !(MIN_TEMPLATE_MEM_MIB..=MAX_TEMPLATE_MEM_MIB).contains(&mem) {
+            return Err(ToolError::InvalidArguments(format!(
+                "max_mem_mib ({mem}) must be in {MIN_TEMPLATE_MEM_MIB}..={MAX_TEMPLATE_MEM_MIB}"
+            )));
+        }
+        if !mem.is_multiple_of(2) {
+            return Err(ToolError::InvalidArguments(format!(
+                "max_mem_mib ({mem}) must be a multiple of 2 MiB"
+            )));
+        }
+    }
+    if let (Some(def), Some(max)) = (default_mem_mib, max_mem_mib)
+        && def > max
+    {
+        return Err(ToolError::InvalidArguments(format!(
+            "default_mem_mib ({def}) must be <= max_mem_mib ({max})"
+        )));
+    }
+
+    Ok(())
+}
+
 async fn handle_template_build(
     clients: &BoxFabClients,
     auth: &RequestAuth,
@@ -1548,6 +1662,13 @@ async fn handle_template_build(
             "'name' must not be empty".to_owned(),
         ));
     }
+
+    validate_template_compute_defaults(
+        input.default_vcpu,
+        input.default_mem_mib,
+        input.max_vcpu,
+        input.max_mem_mib,
+    )?;
 
     let wait_timeout_secs = match input.timeout_seconds {
         Some(secs) if (1..=900).contains(&secs) => secs,
@@ -1607,6 +1728,10 @@ async fn handle_template_build(
             .ready_command
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty()),
+        default_vcpu: input.default_vcpu,
+        default_mem_mib: input.default_mem_mib,
+        max_vcpu: input.max_vcpu,
+        max_mem_mib: input.max_mem_mib,
     };
 
     let effective_auth = apply_optional_rack_id(auth, input.rack_id.as_deref())?;
@@ -2073,5 +2198,85 @@ mod tests {
         assert!(vcpu_to_milli(65.0).is_err());
         assert!(vcpu_to_milli(f64::NAN).is_err());
         assert!(vcpu_to_milli(f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn tool_schemas_expose_exec_user_and_template_build_compute_defaults() {
+        let defs = tool_definitions();
+
+        let sandbox_exec = defs
+            .iter()
+            .find(|t| t.name == "sandbox_exec")
+            .expect("sandbox_exec");
+        let exec_user = &sandbox_exec.input_schema["properties"]["user"];
+        assert_eq!(exec_user["type"], "string");
+        let user_desc = exec_user["description"].as_str().expect("user description");
+        assert!(user_desc.contains("uid[:gid]"));
+        assert!(user_desc.contains("defaults to root when omitted"));
+        let exec_required = sandbox_exec.input_schema["required"]
+            .as_array()
+            .expect("required");
+        assert!(!exec_required.iter().any(|v| v == "user"));
+
+        let template_build = defs
+            .iter()
+            .find(|t| t.name == "template_build")
+            .expect("template_build");
+        let props = &template_build.input_schema["properties"];
+        assert_eq!(props["default_vcpu"]["type"], "integer");
+        assert_eq!(props["default_vcpu"]["minimum"], 1);
+        assert_eq!(props["default_vcpu"]["maximum"], 64);
+
+        assert_eq!(props["max_vcpu"]["type"], "integer");
+        assert_eq!(props["max_vcpu"]["minimum"], 1);
+        assert_eq!(props["max_vcpu"]["maximum"], 64);
+
+        assert_eq!(props["default_mem_mib"]["type"], "integer");
+        assert_eq!(props["default_mem_mib"]["minimum"], 128);
+        assert_eq!(props["default_mem_mib"]["maximum"], 131_072);
+        assert_eq!(props["default_mem_mib"]["multipleOf"], 2);
+
+        assert_eq!(props["max_mem_mib"]["type"], "integer");
+        assert_eq!(props["max_mem_mib"]["minimum"], 128);
+        assert_eq!(props["max_mem_mib"]["maximum"], 131_072);
+        assert_eq!(props["max_mem_mib"]["multipleOf"], 2);
+
+        let build_required = template_build.input_schema["required"]
+            .as_array()
+            .expect("required");
+        for key in ["default_vcpu", "default_mem_mib", "max_vcpu", "max_mem_mib"] {
+            assert!(!build_required.iter().any(|v| v == key));
+        }
+    }
+
+    #[test]
+    fn template_build_compute_default_validation_enforces_bounds() {
+        assert!(validate_template_compute_defaults(None, None, None, None).is_ok());
+        assert!(
+            validate_template_compute_defaults(Some(1), Some(128), Some(64), Some(131_072)).is_ok()
+        );
+        assert!(
+            validate_template_compute_defaults(Some(4), Some(4096), Some(4), Some(4096)).is_ok()
+        );
+        assert!(validate_template_compute_defaults(Some(4), None, None, None).is_ok());
+        assert!(validate_template_compute_defaults(None, Some(2048), None, Some(8192)).is_ok());
+
+        // Out-of-range vCPU
+        assert!(validate_template_compute_defaults(Some(0), None, None, None).is_err());
+        assert!(validate_template_compute_defaults(Some(65), None, None, None).is_err());
+        assert!(validate_template_compute_defaults(None, None, Some(0), None).is_err());
+        assert!(validate_template_compute_defaults(None, None, Some(65), None).is_err());
+        // default_vcpu > max_vcpu
+        assert!(validate_template_compute_defaults(Some(16), None, Some(8), None).is_err());
+
+        // Out-of-range or odd memory
+        assert!(validate_template_compute_defaults(None, Some(126), None, None).is_err());
+        assert!(validate_template_compute_defaults(None, Some(129), None, None).is_err());
+        assert!(validate_template_compute_defaults(None, Some(131_074), None, None).is_err());
+        assert!(validate_template_compute_defaults(None, None, None, Some(126)).is_err());
+        assert!(validate_template_compute_defaults(None, None, None, Some(257)).is_err());
+        assert!(validate_template_compute_defaults(None, None, None, Some(131_074)).is_err());
+        // default_mem_mib > max_mem_mib
+        assert!(validate_template_compute_defaults(None, Some(8192), None, Some(4096)).is_err());
     }
 }

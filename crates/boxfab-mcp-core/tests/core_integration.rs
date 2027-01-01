@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use boxfab_mcp_core::client::{EgressConfigWire, SandboxWire, TemplateWire};
 use boxfab_mcp_core::tools::ALL_TOOL_NAMES;
 use boxfab_mcp_core::{CoreConfig, MCP_PROTOCOL_VERSION, McpServer};
 use serde_json::{Value, json};
@@ -22,7 +23,17 @@ struct RecordedHit {
 
 type HandlerFn = Arc<dyn Fn(&RecordedHit) -> (u16, String) + Send + Sync>;
 
+type TypedHandlerFn = Arc<dyn Fn(&RecordedHit) -> (u16, &'static str, String) + Send + Sync>;
+
 async fn spawn_mock_http(handler: HandlerFn) -> (String, Arc<Mutex<Vec<RecordedHit>>>) {
+    spawn_mock_http_typed(Arc::new(move |hit| {
+        let (status, body) = handler(hit);
+        (status, "application/json", body)
+    }))
+    .await
+}
+
+async fn spawn_mock_http_typed(handler: TypedHandlerFn) -> (String, Arc<Mutex<Vec<RecordedHit>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("local_addr");
     let hits: Arc<Mutex<Vec<RecordedHit>>> = Arc::new(Mutex::new(Vec::new()));
@@ -89,19 +100,20 @@ async fn spawn_mock_http(handler: HandlerFn) -> (String, Arc<Mutex<Vec<RecordedH
                     authorization,
                     body,
                 };
-                let (status, resp_body) = h(&hit);
+                let (status, content_type, resp_body) = h(&hit);
                 hits_ref.lock().expect("hits").push(hit);
 
                 let reason = match status {
                     200 => "OK",
                     201 => "Created",
+                    202 => "Accepted",
                     204 => "No Content",
                     401 => "Unauthorized",
                     404 => "Not Found",
                     _ => "Error",
                 };
                 let response = format!(
-                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
                     resp_body.len()
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
@@ -383,4 +395,420 @@ async fn static_rack_url_override_makes_zero_control_plane_calls() {
     assert!(!is_err, "sandbox_list failed: {out}");
     assert_eq!(rack_hits.lock().expect("rack hits").len(), 1);
     assert_eq!(control_hits.lock().expect("control hits").len(), 0);
+}
+
+#[tokio::test]
+async fn sandbox_lifecycle_preserves_egress_and_exec_forwards_user() {
+    let expected_egress = json!({
+        "preset": "ai_apis",
+        "allow_domains": ["mcp.context7.com"]
+    });
+    let egress_for_mock = expected_egress.clone();
+
+    let (rack_url, rack_hits) = spawn_mock_http(Arc::new(move |hit| {
+        match (hit.method.as_str(), hit.target.as_str()) {
+            ("POST", "/v1/sandboxes") => (
+                201,
+                json!({
+                    "sandbox_id": "sb-eg-001",
+                    "template": "agent-claude",
+                    "state": "running",
+                    "egress": egress_for_mock
+                })
+                .to_string(),
+            ),
+            ("GET", "/v1/sandboxes") => (
+                200,
+                json!({
+                    "sandboxes": [{
+                        "sandbox_id": "sb-eg-001",
+                        "template": "agent-claude",
+                        "state": "running",
+                        "egress": egress_for_mock
+                    }]
+                })
+                .to_string(),
+            ),
+            ("POST", "/v1/sandboxes/sb-eg-001/scale") => (
+                200,
+                json!({
+                    "sandbox_id": "sb-eg-001",
+                    "template": "agent-claude",
+                    "state": "running",
+                    "egress": egress_for_mock
+                })
+                .to_string(),
+            ),
+            ("POST", "/v1/sandboxes/sb-eg-001/fork") => (
+                201,
+                json!({
+                    "base_checkpoint": { "checkpoint_id": "cp-001" },
+                    "branches": [{
+                        "sandbox_id": "sb-eg-002",
+                        "template": "agent-claude",
+                        "state": "running",
+                        "egress": egress_for_mock
+                    }]
+                })
+                .to_string(),
+            ),
+            ("POST", "/v1/sandboxes/sb-eg-001/resume") => (
+                200,
+                json!({
+                    "sandbox_id": "sb-eg-001",
+                    "template": "agent-claude",
+                    "state": "running",
+                    "egress": egress_for_mock
+                })
+                .to_string(),
+            ),
+            ("POST", "/v1/sandboxes/sb-eg-001/exec") => {
+                let req_body: Value = serde_json::from_str(&hit.body).expect("exec json");
+                let user = req_body
+                    .get("user")
+                    .and_then(Value::as_str)
+                    .unwrap_or("root");
+                (
+                    200,
+                    json!({
+                        "exit_code": 0,
+                        "stdout": format!("uid={user}\n"),
+                        "stderr": "",
+                        "duration_ms": 3,
+                        "truncated": false
+                    })
+                    .to_string(),
+                )
+            }
+            _ => (404, json!({ "error": "not_found" }).to_string()),
+        }
+    }))
+    .await;
+
+    let (control_url, _) = spawn_mock_http(Arc::new(|_| {
+        (500, json!({ "error": "should_not_be_called" }).to_string())
+    }))
+    .await;
+
+    let config = CoreConfig::new(rack_url, control_url)
+        .with_default_api_key(Some("fab_live_egress_test".to_owned()));
+    let server = McpServer::new(config).expect("server");
+
+    let expected_egress_wire = EgressConfigWire {
+        preset: Some("ai_apis".to_owned()),
+        allow_domains: vec!["mcp.context7.com".to_owned()],
+    };
+
+    // 1. sandbox_create echoes egress
+    let (err, created) = call_tool(
+        &server,
+        "sandbox_create",
+        json!({
+            "template": "agent-claude",
+            "egress_preset": "ai_apis",
+            "allow_domains": ["mcp.context7.com"]
+        }),
+    )
+    .await;
+    assert!(!err, "sandbox_create failed: {created}");
+    assert_eq!(created["egress"], expected_egress);
+    let created_wire: SandboxWire = serde_json::from_value(created).expect("SandboxWire");
+    assert_eq!(created_wire.egress.as_ref(), Some(&expected_egress_wire));
+
+    // 2. sandbox_list echoes egress
+    let (err, listed) = call_tool(&server, "sandbox_list", json!({})).await;
+    assert!(!err, "sandbox_list failed: {listed}");
+    assert_eq!(listed["sandboxes"][0]["egress"], expected_egress);
+    let listed_wire: SandboxWire =
+        serde_json::from_value(listed["sandboxes"][0].clone()).expect("SandboxWire");
+    assert_eq!(listed_wire.egress.as_ref(), Some(&expected_egress_wire));
+
+    // 3. sandbox_scale echoes egress
+    let (err, scaled) = call_tool(
+        &server,
+        "sandbox_scale",
+        json!({ "sandbox_id": "sb-eg-001", "vcpu": 4 }),
+    )
+    .await;
+    assert!(!err, "sandbox_scale failed: {scaled}");
+    assert_eq!(scaled["egress"], expected_egress);
+
+    // 4. sandbox_fork echoes egress on branches
+    let (err, forked) = call_tool(
+        &server,
+        "sandbox_fork",
+        json!({ "sandbox_id": "sb-eg-001", "count": 1 }),
+    )
+    .await;
+    assert!(!err, "sandbox_fork failed: {forked}");
+    assert_eq!(forked["branches"][0]["egress"], expected_egress);
+
+    // 5. sandbox_resume echoes egress
+    let (err, resumed) = call_tool(
+        &server,
+        "sandbox_resume",
+        json!({ "sandbox_id": "sb-eg-001" }),
+    )
+    .await;
+    assert!(!err, "sandbox_resume failed: {resumed}");
+    assert_eq!(resumed["egress"], expected_egress);
+
+    // 6. sandbox_exec forwards trimmed non-empty user and omits unset/blank user
+    let (err, exec_named) = call_tool(
+        &server,
+        "sandbox_exec",
+        json!({ "sandbox_id": "sb-eg-001", "command": "whoami", "user": "  sandbox  " }),
+    )
+    .await;
+    assert!(!err, "sandbox_exec named user failed: {exec_named}");
+    assert_eq!(exec_named["stdout"], "uid=sandbox\n");
+
+    let (err, exec_uid_gid) = call_tool(
+        &server,
+        "sandbox_exec",
+        json!({ "sandbox_id": "sb-eg-001", "command": "id", "user": "1000:1000" }),
+    )
+    .await;
+    assert!(!err, "sandbox_exec uid:gid failed: {exec_uid_gid}");
+    assert_eq!(exec_uid_gid["stdout"], "uid=1000:1000\n");
+
+    let (err, exec_blank) = call_tool(
+        &server,
+        "sandbox_exec",
+        json!({ "sandbox_id": "sb-eg-001", "command": "id", "user": "   " }),
+    )
+    .await;
+    assert!(!err, "sandbox_exec blank user failed: {exec_blank}");
+    assert_eq!(exec_blank["stdout"], "uid=root\n");
+
+    let (err, exec_omitted) = call_tool(
+        &server,
+        "sandbox_exec",
+        json!({ "sandbox_id": "sb-eg-001", "command": "id" }),
+    )
+    .await;
+    assert!(!err, "sandbox_exec omitted user failed: {exec_omitted}");
+    assert_eq!(exec_omitted["stdout"], "uid=root\n");
+
+    let exec_bodies: Vec<Value> = rack_hits
+        .lock()
+        .expect("rack hits")
+        .iter()
+        .filter(|h| h.target == "/v1/sandboxes/sb-eg-001/exec")
+        .map(|h| serde_json::from_str(&h.body).expect("exec body json"))
+        .collect();
+    assert_eq!(exec_bodies.len(), 4);
+    assert_eq!(exec_bodies[0]["user"], "sandbox");
+    assert_eq!(exec_bodies[1]["user"], "1000:1000");
+    assert!(
+        exec_bodies[2].get("user").is_none(),
+        "blank user must be omitted from wire payload"
+    );
+    assert!(
+        exec_bodies[3].get("user").is_none(),
+        "omitted user must be omitted from wire payload"
+    );
+}
+
+#[tokio::test]
+async fn template_build_forwards_and_returns_compute_defaults_and_rejects_invalid_bounds() {
+    let build_seq = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+    let build_seq_mock = build_seq.clone();
+
+    let (rack_url, rack_hits) = spawn_mock_http_typed(Arc::new(move |hit| {
+        match (hit.method.as_str(), hit.target.as_str()) {
+            ("POST", "/v1/templates/builds") => {
+                let seq = build_seq_mock.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let req: Value = serde_json::from_str(&hit.body).expect("build req json");
+                let name = req["name"].as_str().unwrap_or("tpl").to_owned();
+                let mut payload = json!({
+                    "build_id": format!("bld_{seq:03}"),
+                    "template_name": name,
+                    "template_id": null,
+                    "status": "queued",
+                    "duration_ms": 0,
+                    "error": null,
+                    "logs": []
+                });
+                // Build 2 echoes compute defaults directly on the build record (poll path).
+                if seq == 2
+                    && let Some(obj) = payload.as_object_mut()
+                {
+                    for key in ["default_vcpu", "default_mem_mib", "max_vcpu", "max_mem_mib"] {
+                        if let Some(v) = req.get(key) {
+                            obj.insert(key.to_owned(), v.clone());
+                        }
+                    }
+                }
+                (202, "application/json", payload.to_string())
+            }
+            ("GET", "/v1/templates/builds/bld_001/logs") => {
+                // Build 1 returns nested TemplateWire via SSE status event.
+                let tpl = TemplateWire {
+                    template_id: "tpl-001".to_owned(),
+                    name: "sized-sse".to_owned(),
+                    has_warm_snapshot: true,
+                    default_vcpu: Some(4),
+                    default_mem_mib: Some(4096),
+                    max_vcpu: Some(16),
+                    max_mem_mib: Some(16384),
+                    ..TemplateWire::default()
+                };
+                let status_ev = json!({
+                    "status": "ready",
+                    "template_id": "tpl-001",
+                    "duration_ms": 950,
+                    "error": null,
+                    "template": tpl
+                });
+                let sse = format!(
+                    "event: log\ndata: {{\"timestamp_unix\":1767000001,\"stage\":\"build\",\"line\":\"layer ready\"}}\n\nevent: status\ndata: {status_ev}\n\n"
+                );
+                (200, "text/event-stream", sse)
+            }
+            ("GET", "/v1/templates/builds/bld_002/logs") => (
+                404,
+                "application/json",
+                json!({ "error": "unavailable" }).to_string(),
+            ),
+            ("GET", "/v1/templates/builds/bld_002") => (
+                200,
+                "application/json",
+                json!({
+                    "build_id": "bld_002",
+                    "template_name": "sized-poll",
+                    "template_id": "tpl-002",
+                    "status": "ready",
+                    "duration_ms": 420,
+                    "error": null,
+                    "logs": [],
+                    "default_vcpu": 8,
+                    "default_mem_mib": 8192,
+                    "max_vcpu": 32,
+                    "max_mem_mib": 32768
+                })
+                .to_string(),
+            ),
+            ("GET", "/v1/templates/builds/bld_003/logs") => {
+                let status_ev = json!({
+                    "status": "ready",
+                    "template_id": "tpl-003",
+                    "duration_ms": 300,
+                    "error": null
+                });
+                let sse = format!("event: status\ndata: {status_ev}\n\n");
+                (200, "text/event-stream", sse)
+            }
+            _ => (
+                404,
+                "application/json",
+                json!({ "error": "not_found" }).to_string(),
+            ),
+        }
+    }))
+    .await;
+
+    let (control_url, _) = spawn_mock_http(Arc::new(|_| {
+        (500, json!({ "error": "should_not_be_called" }).to_string())
+    }))
+    .await;
+
+    let config = CoreConfig::new(rack_url, control_url)
+        .with_default_api_key(Some("fab_live_tpl_test".to_owned()));
+    let server = McpServer::new(config).expect("server");
+
+    // 1. SSE path forwards all 4 compute defaults and returns them from TemplateWire
+    let (err, out1) = call_tool(
+        &server,
+        "template_build",
+        json!({
+            "name": "sized-sse",
+            "base_image": "python:3.15-slim-trixie",
+            "default_vcpu": 4,
+            "default_mem_mib": 4096,
+            "max_vcpu": 16,
+            "max_mem_mib": 16384,
+            "ready_command": "python3 --version"
+        }),
+    )
+    .await;
+    assert!(!err, "template_build sse failed: {out1}");
+    assert_eq!(out1["template_id"], "tpl-001");
+    assert_eq!(out1["default_vcpu"], 4);
+    assert_eq!(out1["default_mem_mib"], 4096);
+    assert_eq!(out1["max_vcpu"], 16);
+    assert_eq!(out1["max_mem_mib"], 16384);
+
+    // 2. Polling fallback path preserves top-level returned compute defaults
+    let (err, out2) = call_tool(
+        &server,
+        "template_build",
+        json!({
+            "name": "sized-poll",
+            "dockerfile": "FROM debian:trixie-slim\n",
+            "default_vcpu": 8,
+            "default_mem_mib": 8192,
+            "max_vcpu": 32,
+            "max_mem_mib": 32768
+        }),
+    )
+    .await;
+    assert!(!err, "template_build poll failed: {out2}");
+    assert_eq!(out2["template_id"], "tpl-002");
+    assert_eq!(out2["default_vcpu"], 8);
+    assert_eq!(out2["default_mem_mib"], 8192);
+    assert_eq!(out2["max_vcpu"], 32);
+    assert_eq!(out2["max_mem_mib"], 32768);
+
+    // 3. Omitting compute defaults omits them from wire request and response when absent
+    let (err, out3) = call_tool(
+        &server,
+        "template_build",
+        json!({
+            "name": "plain-oci",
+            "base_image": "debian:trixie-slim"
+        }),
+    )
+    .await;
+    assert!(!err, "template_build plain failed: {out3}");
+    for key in ["default_vcpu", "default_mem_mib", "max_vcpu", "max_mem_mib"] {
+        assert!(out3.get(key).is_none(), "unexpected {key} in {out3}");
+    }
+
+    let post_bodies: Vec<Value> = rack_hits
+        .lock()
+        .expect("rack hits")
+        .iter()
+        .filter(|h| h.method == "POST" && h.target == "/v1/templates/builds")
+        .map(|h| serde_json::from_str(&h.body).expect("post body json"))
+        .collect();
+    assert_eq!(post_bodies.len(), 3);
+    assert_eq!(post_bodies[0]["default_vcpu"], 4);
+    assert_eq!(post_bodies[0]["default_mem_mib"], 4096);
+    assert_eq!(post_bodies[0]["max_vcpu"], 16);
+    assert_eq!(post_bodies[0]["max_mem_mib"], 16384);
+    for key in ["default_vcpu", "default_mem_mib", "max_vcpu", "max_mem_mib"] {
+        assert!(
+            post_bodies[2].get(key).is_none(),
+            "unset {key} must be omitted from build request"
+        );
+    }
+
+    // 4. Invalid compute bounds fail locally with invalid_arguments before hitting rack
+    let hits_before_invalid = rack_hits.lock().expect("rack hits").len();
+    for bad_args in [
+        json!({ "name": "bad-zero-vcpu", "base_image": "debian:trixie-slim", "default_vcpu": 0 }),
+        json!({ "name": "bad-vcpu-order", "base_image": "debian:trixie-slim", "default_vcpu": 16, "max_vcpu": 8 }),
+        json!({ "name": "bad-odd-mem", "base_image": "debian:trixie-slim", "default_mem_mib": 257 }),
+        json!({ "name": "bad-mem-order", "base_image": "debian:trixie-slim", "default_mem_mib": 8192, "max_mem_mib": 4096 }),
+    ] {
+        let (is_err, payload) = call_tool(&server, "template_build", bad_args).await;
+        assert!(is_err, "expected validation error, got: {payload}");
+        assert_eq!(payload["error"], "invalid_arguments");
+    }
+    assert_eq!(
+        rack_hits.lock().expect("rack hits").len(),
+        hits_before_invalid,
+        "invalid template_build arguments must not send requests to rack"
+    );
 }

@@ -237,7 +237,7 @@ resource-to-rack hints in memory so follow-up calls route to the right rack with
 | Tool | Plane | Upstream Route | Summary |
 |---|---|---|---|
 | `sandbox_create` | `data` | `POST /v1/sandboxes` | Launch an isolated sandbox from an official Debian 13 template, custom template, or snapshot with optional live-scalable compute bounds (up to 64 vCPU), granular `egress_preset` (`deny`/`packages`/`ai_apis`/`web`/`open`) + `allow_domains`, optional `placement` (`shared`/`dedicated`), `rack_id`, and host-injected `secret_bindings` |
-| `sandbox_exec` | `data` | `POST /v1/sandboxes/{id}/exec` | Run a shell command (`sh -lc`) with bounded stdout/stderr, truncation flags, timeout, and optional `rack_id` |
+| `sandbox_exec` | `data` | `POST /v1/sandboxes/{id}/exec` | Run a shell command (`sh -lc`) with bounded stdout/stderr, truncation flags, optional `user`, timeout, and optional `rack_id` |
 | `sandbox_scale` | `data` | `POST /v1/sandboxes/{id}/scale` | Live-scale `vcpu` (up to `64 vCPU`) and/or `mem_mib` without restarting the sandbox |
 | `sandbox_fork` | `data` | `POST /v1/sandboxes/{id}/fork` | Clone 1..16 parallel sandboxes in `<100 ms` with optional `ttl_seconds` and per-branch `branch_env_overrides` |
 | `sandbox_pause` | `data` | `POST /v1/sandboxes/{id}/pause` | Pause a running sandbox into a sparse memory & disk snapshot across rack workers |
@@ -250,7 +250,7 @@ resource-to-rack hints in memory so follow-up calls route to the right rack with
 | `snapshot_create` | `data` | `POST /v1/sandboxes/{id}/snapshots` | Capture a persistent reusable memory & disk (or disk-only) snapshot of a sandbox |
 | `snapshot_list` | `data` | `GET /v1/snapshots` | List persistent reusable snapshots for the tenant (optional `sandbox_id`, `name`, `limit`, `rack_id`) |
 | `snapshot_delete` | `data` | `DELETE /v1/snapshots/{id}` | Delete a persistent reusable snapshot across rack workers |
-| `template_build` | `data` | `POST /v1/templates/builds`, `GET .../logs` | Asynchronous Dockerfile/OCI template build with live SSE log streaming and status polling fallback |
+| `template_build` | `data` | `POST /v1/templates/builds`, `GET .../logs` | Asynchronous Dockerfile/OCI template build with optional compute defaults (`default_vcpu`, `default_mem_mib`, `max_vcpu`, `max_mem_mib`), live SSE log streaming, and status polling fallback |
 | `usage_cost_summary` | `control` | `GET /v1/me`, `/v1/tenants/{id}/usage`, `/billing` | Current-month allocated & consumed vCPU-hours, memory/storage usage, tier base fee, and estimated USD spend |
 | `secret_list` | `control` | `GET /v1/me`, `/v1/tenants/{id}/secrets` | List write-only tenant secret metadata (`name`, `allowed_hosts`, `header_name`, `version`, `updated_at`); secret values are never exposed |
 
